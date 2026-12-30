@@ -1,0 +1,324 @@
+{
+  "id": "LendLoopRequest1",
+  "name": "LendLoop \u00b7 Request notifications",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "LendLoopErrors01",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": false
+  },
+  "nodes": [
+    {
+      "id": "a1",
+      "name": "Request event",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "081ea40f-25d2-44bb-ba9f-cc06c0afb5fd",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop-request",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      }
+    },
+    {
+      "id": "a2",
+      "name": "Verify signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Secrets come from the environment (self hosted) or n8n Variables (Cloud).\n// They are never written into this workflow.\nfunction secret(name) {\n  let value;\n  try { value = $env[name]; } catch (e) {}\n  if (!value) { try { value = $vars[name]; } catch (e) {} }\n  if (!value) throw new Error(`${name} is not set`);\n  return value;\n}\nconst crypto = require('crypto');\nfunction signature(key, method, path, body) {\n  const t = Math.floor(Date.now() / 1000);\n  const v1 = crypto.createHmac('sha256', key).update(`${t}.${method} ${path}.${body}`).digest('hex');\n  return `t=${t},v1=${v1}`;\n}\n\n// Verify the HMAC Convex put on this request, over the exact raw bytes.\nconst item = $input.first();\nconst header = item.json.headers['x-lendloop-signature'] || '';\nconst raw = (await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8');\nconst path = item.json.webhookUrl.replace(/^[a-z]+:\\/\\/[^/]+/i, '').split('?')[0];\n\nconst parts = Object.fromEntries(header.split(',').map((p) => p.trim().split('=')));\nconst t = Number(parts.t);\nlet reason = '';\nif (!Number.isInteger(t) || !/^[0-9a-f]{64}$/.test(parts.v1 || '')) reason = 'malformed_signature';\nelse if (Math.abs(Date.now() / 1000 - t) > 300) reason = 'stale_signature';\nelse {\n  const expected = crypto.createHmac('sha256', secret('LENDLOOP_OUTBOUND_SECRET'))\n    .update(`${t}.POST ${path}.${raw}`).digest();\n  const given = Buffer.from(parts.v1, 'hex');\n  if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) reason = 'bad_signature';\n}\nif (reason) return [{ json: { valid: false, reason } }];\n\n// Keep only the event. Headers and the raw body go no further.\nreturn [{ json: { valid: true, event: JSON.parse(raw) } }];"
+      }
+    },
+    {
+      "id": "a3",
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a4",
+      "name": "Reject 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        160
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"error\":\"unauthorised\"}",
+        "options": {
+          "responseCode": 401
+        }
+      }
+    },
+    {
+      "id": "a5",
+      "name": "Seen before?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        -100
+      ],
+      "parameters": {
+        "jsCode": "// Idempotency: Convex retries with the same eventId. An event is remembered\n// only after its notification went out, so a failed send can be retried.\nconst seen = $getWorkflowStaticData('global').seen || [];\nreturn [{ json: { ...$json, duplicate: seen.includes($json.event.eventId) } }];"
+      }
+    },
+    {
+      "id": "a6",
+      "name": "Repeat?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        -100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c2",
+              "leftValue": "={{ $json.duplicate }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a7",
+      "name": "Already handled 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        -260
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"received\":true,\"duplicate\":true}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "a8",
+      "name": "Write message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        -60
+      ],
+      "parameters": {
+        "jsCode": "// Turn the event into a short message, using only what it needs.\nconst e = $json.event;\nconst day = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });\nconst when = e.loan.startDate === e.loan.endDate ? day(e.loan.startDate) : `${day(e.loan.startDate)} to ${day(e.loan.endDate)}`;\nconst tool = e.tool.name;\nconst other = e.counterpartFirstName;\nconst lines = {\n  'request.created': [`${other} would like to borrow your ${tool}`, `${other} asked for ${when}. Open LendLoop to approve or decline.`],\n  'request.approved': [`Your request for the ${tool} was approved`, `${other} said yes for ${when}.`],\n  'request.declined': [`Your request for the ${tool} was declined`, `It can't go ahead for ${when}. Other tools are waiting on the board.`],\n  'request.cancelled': [`${other} cancelled their request`, `The request for your ${tool} (${when}) was cancelled.`],\n  'loan.returned': [`Thanks for returning the ${tool}`, `${other} marked it as back. Happy making.`],\n};\nconst [subject, text] = lines[e.type] || [`Update on the ${tool}`, `Status: ${e.loan.status}`];\nreturn [{ json: { eventId: e.eventId, to: e.recipient.email, firstName: e.recipient.firstName, subject, text } }];"
+      }
+    },
+    {
+      "id": "a9",
+      "name": "Notify (mock log)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        -60
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Mock delivery: the brief allows a logged notification. Swap this node for\n// an email, Slack or Discord node and pass eventId as its idempotency key.\n// Only the first name and the masked address are logged.\nconst masked = ($json.to || '').replace(/^(.).*(@.*)$/, '$1***$2') || 'no email on file';\nconsole.log(`[LendLoop] notify ${$json.firstName} <${masked}>: ${$json.subject}`);\nreturn { json: { eventId: $json.eventId, delivered: true, channel: 'log' } };"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "a10",
+      "name": "Remember event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        -60
+      ],
+      "parameters": {
+        "jsCode": "const data = $getWorkflowStaticData('global');\nconst seen = data.seen || [];\nfor (const item of $input.all()) if (!seen.includes(item.json.eventId)) seen.push(item.json.eventId);\ndata.seen = seen.slice(-1000);\nreturn $input.all();"
+      }
+    },
+    {
+      "id": "a11",
+      "name": "Accept 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1760,
+        -60
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"received\":true,\"eventId\":\"{{ $json.eventId }}\"}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Request event": {
+      "main": [
+        [
+          {
+            "node": "Verify signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify signature": {
+      "main": [
+        [
+          {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
+            "node": "Seen before?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject 401",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Seen before?": {
+      "main": [
+        [
+          {
+            "node": "Repeat?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Repeat?": {
+      "main": [
+        [
+          {
+            "node": "Already handled 200",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Write message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write message": {
+      "main": [
+        [
+          {
+            "node": "Notify (mock log)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify (mock log)": {
+      "main": [
+        [
+          {
+            "node": "Remember event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remember event": {
+      "main": [
+        [
+          {
+            "node": "Accept 200",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {}
+}

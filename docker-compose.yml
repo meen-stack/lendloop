@@ -1,0 +1,28 @@
+# Local n8n for LendLoop.
+#   cp .env.n8n.example .env.n8n   (fill in the secrets)
+#   docker compose up -d
+#   npm run n8n:import
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:2.50.22
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5678:5678"
+    env_file: .env.n8n
+    environment:
+      GENERIC_TIMEZONE: UTC
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_PERSONALIZATION_ENABLED: "false"
+      # The Code nodes sign and verify requests with Node's crypto module and
+      # read the LENDLOOP_* secrets from the environment.
+      NODE_FUNCTION_ALLOW_BUILTIN: crypto
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      # Keep failed runs for a week so they can be inspected, then prune.
+      EXECUTIONS_DATA_PRUNE: "true"
+      EXECUTIONS_DATA_MAX_AGE: "168"
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./n8n/workflows:/workflows:ro
+
+volumes:
+  n8n_data:
