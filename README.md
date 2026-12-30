@@ -125,6 +125,14 @@ Without n8n the app still works. Notifications are recorded as "skipped", so not
 
 To try the daily reminder without waiting for 08:00, open **LendLoop · Daily overdue reminders** in n8n and press **Run now (testing)**.
 
+### 6. Deploy to Vercel
+
+`vercel.json` builds with `npx convex deploy --cmd 'npm run build'`, which pushes the Convex functions and passes the deployment URL to the Next.js build.
+
+1. In the Convex dashboard, open the production deployment, set `CLERK_JWT_ISSUER_DOMAIN` (and `ADMIN_EMAILS` if you like) under **Settings → Environment Variables**, and generate a **production deploy key**.
+2. Import the repo on Vercel and add three environment variables: `CONVEX_DEPLOY_KEY`, `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY`.
+3. Deploy. Run `seed:demo` from the Convex dashboard's **Functions** page if you want demo tools.
+
 ---
 
 ## Environment variables
